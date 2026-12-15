@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إدارة المشاريع</title>
+<style>
+:root{--bg:#f6f7f9;--c:#fff;--t:#1c2430;--m:#6b7686;--a:#1f5fbf;--b:#e3e7ee;--r:#c4382f}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 Tahoma,"Segoe UI",sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--c);border-bottom:1px solid var(--b);display:flex;gap:2px;align-items:center;padding:0 14px;position:sticky;top:0;overflow-x:auto}
+header b{margin-inline-end:14px;white-space:nowrap}
+header a{padding:14px 12px;color:var(--m);text-decoration:none;white-space:nowrap;border-bottom:3px solid transparent}
+header a.on{color:var(--a);border-color:var(--a)}header button{margin-inline-start:auto}
+main{max-width:1200px;margin:18px auto;padding:0 14px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:14px;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stats div{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:12px}
+.stats small{color:var(--m);display:block}.stats strong{font-size:20px}
+.bar{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center}
+input,select,textarea,button{font:inherit;padding:8px 10px;border:1px solid var(--b);border-radius:8px;background:#fff}
+button{cursor:pointer}button.p{background:var(--a);color:#fff;border-color:var(--a)}button.d{color:var(--r)}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{padding:8px 10px;border-bottom:1px solid var(--b);text-align:start;white-space:nowrap}
+th{color:var(--m);font-weight:600;background:#fafbfc}td.n{direction:ltr;text-align:end}
+dialog{border:0;border-radius:12px;padding:18px;width:min(600px,94vw)}dialog::backdrop{background:#0006}
+.f{display:grid;grid-template-columns:1fr 1fr;gap:10px}.f label{display:flex;flex-direction:column;font-size:13px;color:var(--m);gap:3px}
+.f .full{grid-column:1/-1}.ln{display:grid;grid-template-columns:3fr 1fr 1fr;gap:6px;margin:6px 0}
+#login{max-width:340px;margin:12vh auto;text-align:center}#login input{width:100%;margin:6px 0}
+.sig{display:flex;justify-content:space-around;margin-top:60px;color:var(--m)}
+@media print{.np{display:none!important}body{background:#fff}.card{border:0}main{margin:0;max-width:none}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+</head><body>
+<div id="login" hidden>
+  <h2>إدارة المشاريع</h2>
+  <input id="em" type="email" placeholder="البريد الإلكتروني" dir="ltr">
+  <input id="pw" type="password" placeholder="كلمة المرور" dir="ltr" onkeydown="event.key=='Enter'&&doLogin()">
+  <button class="p" style="width:100%" onclick="doLogin()">دخول</button>
+  <p id="le" style="color:var(--r)"></p>
+</div>
+<div id="app" hidden>
+  <header class="np"><b>📐 إدارة المشاريع</b><span id="nav"></span><button onclick="sb.auth.signOut()">خروج</button></header>
+  <main id="main"></main>
+</div>
+<dialog id="dlg"></dialog>
+<script>
+const SB_URL='https://YOUR-PROJECT.supabase.co', SB_KEY='YOUR-ANON-KEY';
+const COMPANY='شركة الإنجاز المتكاملة للمقاولات العامة للمباني', VAT=0.05;
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fm=n=>Number(n||0).toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:2});
+const today=()=>new Date().toISOString().slice(0,10);
+const KINDS=['نقدي','تحويل بنكي','POS','شيك','كاملة','دفعة أولى'], ST=['صادرة','تم الدفع','لاغي'];
+const HID=new Set(['notes','descr','contract_ref']);
+const E={
+ projects:{t:'projects',v:'project_totals',pk:'code',o:'no',asc:true,title:'المشاريع',cols:[
+  ['code','الكود','text',1],['name','الاسم','text',1],['contract','التعاقد','number',1],['collected','المحصل','calc'],
+  ['balance','الباقي','calc'],['spent','المصروف','calc'],['site','الموقع','text',1],['supervisor','المشرف','text',1],
+  ['work_type','نوع العمل','text',1],['start_date','تاريخ البدء','date',1],['contract_ref','مرجع العقد','text',1],
+  ['descr','الوصف','text',1],['notes','ملاحظات','area',1]]},
+ payments:{t:'payments',pk:'id',o:'paid_on',asc:false,title:'الدفعات المستلمة',cols:[
+  ['project_code','المشروع','proj',1],['paid_on','تاريخ الدفع','date',1],['amount','المبلغ','number',1],['kind','نوع الدفعة','kind',1],
+  ['rv','Rv','text',1],['ref','رقم المعاملة','text',1],['descr','وصف الدفعة','text',1],['notes','ملاحظات','area',1]]},
+ expenses:{t:'expenses',pk:'id',o:'paid_on',asc:false,title:'مصروفات المشروع',cols:[
+  ['project_code','المشروع','proj',1],['paid_on','تاريخ الدفع','date',1],['amount','قيمة المصروف','number',1],['kind','نوع الدفعة','kind',1],
+  ['voucher_no','رقم سند الصرف','text',1],['ref','رقم المعاملة','text',1],['descr','وصف الدفعة','text',1],['notes','ملاحظات','area',1]]}
+};
+const NAV=[['projects','المشاريع'],['payments','الدفعات المستلمة'],['expenses','المصروفات'],['statement','كشوف الحساب'],['invoices','الفواتير']];
+let projects=[],rows=[],cur=null,L=[];
+
+/* ---------- auth ---------- */
+async function doLogin(){
+  const {error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+  $('#le').textContent=error?(error.message+(error.status?' ('+error.status+')':'')):'';
+}
+sb.auth.onAuthStateChange((_,s)=>{$('#app').hidden=!s;$('#login').hidden=!!s;if(s)boot()});
+async function boot(){await loadP();go()}
+async function loadP(){const r=await sb.from('project_totals').select('*').order('no');projects=r.data||[]}
+window.onhashchange=go;
+
+/* ---------- routing ---------- */
+async function go(){
+  const [p,id]=(location.hash||'#/projects').slice(2).split('/');
+  $('#nav').innerHTML=NAV.map(([k,l])=>`<a href="#/${k}" class="${k==p||(p=='inv'&&k=='invoices')?'on':''}">${l}</a>`).join('');
+  if(E[p])await crud(p);else if(p=='statement')stmt();else if(p=='invoices')await invs();else if(p=='inv')await invView(id);
+}
+const err=e=>`<div class="card" style="color:var(--r)">${esc(e.message)}</div>`;
+
+/* ---------- generic CRUD pages ---------- */
+async function crud(k){
+  const e=E[k],r=await sb.from(e.v||e.t).select('*').order(e.o,{ascending:e.asc}).limit(5000);
+  if(r.error){$('#main').innerHTML=err(r.error);return}
+  rows=r.data;const cols=e.cols.filter(c=>!HID.has(c[0]));let h='';
+  if(k=='projects'){
+    const s=f=>rows.reduce((a,x)=>a+(+x[f]||0),0);
+    h+=`<div class="stats">${[['التعاقد','contract'],['المحصل','collected'],['الباقي','balance'],['المصروف','spent']].map(([l,f])=>`<div><small>${l}</small><strong>${fm(s(f))}</strong></div>`).join('')}</div>`;
+  }
+  h+=`<div class="card"><div class="bar np"><b>${e.title} (${rows.length})</b><input placeholder="بحث..." oninput="filt(this.value)"><button class="p" onclick="add('${k}')">+ جديد</button></div>
+  <div class="w"><table><thead><tr>${cols.map(c=>`<th>${c[1]}`).join('')}<th class="np"></tr></thead><tbody id="tb">
+  ${rows.map((x,i)=>`<tr>${cols.map(c=>c[2]=='number'||c[2]=='calc'?`<td class="n">${fm(x[c[0]])}`:`<td>${esc(x[c[0]])}`).join('')}
+  <td class="np"><button onclick="edit('${k}',${i})">تعديل</button> <button class="d" onclick="del('${k}',${i})">حذف</button></tr>`).join('')}
+  </tbody></table></div></div>`;
+  $('#main').innerHTML=h;
+}
+function filt(v){document.querySelectorAll('#tb tr').forEach(r=>r.hidden=!r.textContent.includes(v))}
+const popts=sel=>projects.map(p=>`<option value="${esc(p.code)}" ${p.code==sel?'selected':''}>${esc(p.code)} — ${esc(p.name)}</option>`).join('');
+function inp(c,v,dis){
+  const n=`name="${c[0]}" ${dis?'disabled':''}`;
+  if(c[2]=='area')return`<textarea ${n} rows="2">${esc(v)}</textarea>`;
+  if(c[2]=='proj')return`<select ${n}>${popts(v)}</select>`;
+  if(c[2]=='kind')return`<input ${n} list="kl" value="${esc(v)}">`;
+  return`<input ${n} type="${c[2]=='calc'?'text':c[2]}" ${c[2]=='number'?'step="any"':''} value="${esc(v)}">`;
+}
+function form(k,row){
+  const e=E[k];
+  $('#dlg').innerHTML=`<h3>${cur?'تعديل':'جديد'} — ${e.title}</h3><datalist id="kl">${KINDS.map(x=>`<option>${x}`).join('')}</datalist>
+  <div class="f">${e.cols.filter(c=>c[3]).map(c=>`<label class="${c[2]=='area'?'full':''}">${c[1]}${inp(c,row[c[0]],cur&&c[0]==e.pk)}</label>`).join('')}</div>
+  <div class="bar" style="margin:14px 0 0"><button class="p" onclick="save('${k}')">حفظ</button><button onclick="dlg.close()">إلغاء</button></div>`;
+  dlg.showModal();
+}
+function add(k){
+  cur=null;let d={paid_on:today()};
+  if(k=='projects')d={code:'proj '+(1+Math.max(0,...projects.map(p=>+String(p.code).replace(/\D/g,'')||0)))};
+  form(k,d);
+}
+function edit(k,i){cur=rows[i][E[k].pk];form(k,rows[i])}
+async function save(k){
+  const e=E[k],o={};
+  $('#dlg').querySelectorAll('[name]:not(:disabled)').forEach(i=>o[i.name]=i.value===''?null:i.type=='number'?+i.value:i.value);
+  const r=cur?await sb.from(e.t).update(o).eq(e.pk,cur).select():await sb.from(e.t).insert(o).select();
+  if(r.error)return alert(r.error.message);
+  dlg.close();if(k=='projects')await loadP();go();
+}
+async function del(k,i){
+  const e=E[k];if(!confirm('تأكيد الحذف؟'))return;
+  const r=await sb.from(e.t).delete().eq(e.pk,rows[i][e.pk]);
+  if(r.error)return alert(r.error.message);if(k=='projects')await loadP();go();
+}
+
+/* ---------- statements (كشف حساب / كشف تكاليف) ---------- */
+function stmt(){
+  $('#main').innerHTML=`<div class="card"><div class="bar np"><select id="sp">${popts()}</select>
+  <select id="sk"><option value="payments">كشف حساب (المستلم)</option><option value="expenses">كشف تكاليف (المصروفات)</option></select>
+  <button class="p" onclick="runStmt()">عرض</button><button onclick="print()">طباعة</button></div><div id="out"></div></div>`;
+}
+async function runStmt(){
+  const c=$('#sp').value,k=$('#sk').value,p=projects.find(x=>x.code==c);if(!p)return;
+  const r=await sb.from(k).select('*').eq('project_code',c).order('paid_on');
+  if(r.error)return $('#out').innerHTML=err(r.error);
+  const isP=k=='payments',tot=r.data.reduce((a,x)=>a+ +x.amount,0);
+  $('#out').innerHTML=`<h2 style="text-align:center">${isP?'STATEMENT OF ACCOUNT — كشف حساب':'COST STATEMENT — كشف تكاليف'}</h2>
+  <p>الاسم: <b>${esc(p.name)}</b> &nbsp; الموقع: ${esc(p.site)} &nbsp; مرجع العقد: ${esc(p.contract_ref)} &nbsp; التاريخ: ${today()}</p>
+  <div class="w"><table><tr><th>م<th>التاريخ<th>البيان<th>رقم المعاملة<th>نوع الدفعة<th>القيمة</tr>
+  ${r.data.map((x,i)=>`<tr><td>${i+1}<td>${x.paid_on||''}<td>${esc(x.descr)}<td>${esc(x.ref)}<td>${esc(x.kind)}<td class="n">${fm(x.amount)}`).join('')}
+  <tr><th colspan="5">${isP?'إجمالي المستلم':'إجمالي المصروف'}<th class="n">${fm(tot)}</tr></table></div>
+  <table style="width:320px;margin:14px 0 0 auto"><tr><th>إجمالي التعاقد<td class="n">${fm(p.contract)}
+  <tr><th>المستلم<td class="n">${fm(p.collected)}<tr><th>الباقي للتحصيل<td class="n">${fm(p.balance)}
+  <tr><th>المصروف<td class="n">${fm(p.spent)}<tr><th>صافي (المستلم − المصروف)<td class="n">${fm(p.collected-p.spent)}</table>`;
+}
+
+/* ---------- invoices ---------- */
+async function invs(){
+  const r=await sb.from('invoices').select('*').order('id',{ascending:false});
+  if(r.error){$('#main').innerHTML=err(r.error);return}
+  $('#main').innerHTML=`<div class="card"><div class="bar"><b>الفواتير (${r.data.length})</b><button class="p" onclick="newInv()">+ فاتورة جديدة</button></div>
+  <div class="w"><table><tr><th>الرقم<th>المشروع<th>العميل<th>التاريخ<th>الحالة<th>الإجمالي<th></tr>
+  ${r.data.map(x=>`<tr><td>${x.number}<td>${esc(x.project_code)}<td>${esc(x.client_name)}<td>${x.issued_on||''}
+  <td><select onchange="setSt(${x.id},this.value)">${ST.map(s=>`<option ${s==x.status?'selected':''}>${s}</option>`).join('')}</select>
+  <td class="n">${fm(x.total)}<td><a href="#/inv/${x.id}">عرض / طباعة</a>`).join('')}</table></div></div>`;
+}
+async function setSt(id,v){const r=await sb.from('invoices').update({status:v}).eq('id',id);if(r.error)alert(r.error.message)}
+function newInv(){
+  L=[{d:'',q:1,p:0}];
+  $('#dlg').innerHTML=`<h3>فاتورة جديدة</h3><div class="f">
+  <label>المشروع<select id="ip" onchange="pc()">${popts()}</select></label><label>التاريخ<input id="idt" type="date" value="${today()}"></label>
+  <label class="full">العميل (Bill to)<input id="ic"></label><label class="full">الموقع<input id="is"></label></div>
+  <h4>البنود</h4><div id="ls"></div><button onclick="L.push({d:'',q:1,p:0});rl()">+ بند</button>
+  <p id="tt"></p><div class="bar"><button class="p" onclick="saveInv()">حفظ</button><button onclick="dlg.close()">إلغاء</button></div>`;
+  pc();rl();dlg.showModal();
+}
+function pc(){const p=projects.find(x=>x.code==$('#ip').value)||{};$('#ic').value=p.name||'';$('#is').value=p.site||''}
+function rl(){
+  $('#ls').innerHTML=`<div class="ln" style="color:var(--m);font-size:12px"><span>الوصف<span>الكمية<span>السعر</div>`+
+  L.map((x,i)=>`<div class="ln"><input value="${esc(x.d)}" oninput="L[${i}].d=this.value"><input type="number" step="any" value="${x.q}" oninput="L[${i}].q=+this.value;tt()"><input type="number" step="any" value="${x.p}" oninput="L[${i}].p=+this.value;tt()"></div>`).join('');
+  tt();
+}
+const calc=items=>{const s=items.reduce((a,x)=>a+x.q*x.p,0),v=Math.round(s*VAT*100)/100;return{subtotal:Math.round(s*100)/100,vat:v,total:Math.round((s+v)*100)/100}};
+function tt(){const t=calc(L);$('#tt').innerHTML=`الإجمالي: ${fm(t.subtotal)} — الضريبة ${VAT*100}%: ${fm(t.vat)} — <b>الصافي: ${fm(t.total)}</b>`}
+async function saveInv(){
+  const items=L.filter(x=>x.d||x.p);if(!items.length)return alert('أضف بندًا واحدًا على الأقل');
+  const n=await sb.rpc('next_invoice_no');if(n.error)return alert(n.error.message);
+  const r=await sb.from('invoices').insert({number:n.data,project_code:$('#ip').value,client_name:$('#ic').value,site:$('#is').value,issued_on:$('#idt').value,status:'صادرة',items,...calc(items)}).select().single();
+  if(r.error)return alert(r.error.message);
+  dlg.close();location.hash='#/inv/'+r.data.id;
+}
+async function invView(id){
+  const r=await sb.from('invoices').select('*').eq('id',id).single();
+  if(r.error){$('#main').innerHTML=err(r.error);return}
+  const x=r.data,it=x.items&&x.items.length?x.items:[{d:x.descr||'',q:1,p:x.subtotal}];
+  $('#main').innerHTML=`<div class="card"><div class="bar np"><button onclick="history.back()">رجوع</button><button class="p" onclick="print()">طباعة</button></div>
+  <div style="display:flex;justify-content:space-between"><div><h2 style="margin:0">TAX INVOICE — فاتورة ضريبية</h2><div>${esc(COMPANY)}</div></div>
+  <div style="text-align:end"><b>${x.number}</b><br>Date: ${x.issued_on||''}<br>${esc(x.status)}</div></div><hr>
+  <p>العميل (Bill to): <b>${esc(x.client_name)}</b><br>الموقع: ${esc(x.site)}<br>المشروع: ${esc(x.project_code)}</p>
+  <div class="w"><table><tr><th>#<th>الوصف / Description<th>الكمية<th>السعر<th>الإجمالي</tr>
+  ${it.map((l,i)=>`<tr><td>${i+1}<td>${esc(l.d)}<td class="n">${fm(l.q)}<td class="n">${fm(l.p)}<td class="n">${fm(l.q*l.p)}`).join('')}</table></div>
+  <table style="width:300px;margin:14px 0 0 auto"><tr><th>Subtotal<td class="n">${fm(x.subtotal)}<tr><th>TAX ${VAT*100}%<td class="n">${fm(x.vat)}<tr><th>TOTAL<td class="n"><b>${fm(x.total)}</b></table>
+  <div class="sig"><span>Customer</span><span>Accounting</span><span>Manager</span></div></div>`;
+}
+</script></body></html>
